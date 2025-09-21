@@ -8,6 +8,33 @@ import sys
 import importlib.util
 from crewai.tools import tool
 
+
+
+import re  # Ensure this is at the top if not already
+
+def extract_python_version_from_files(project_path):
+    python_version = None
+    for root, _, files in os.walk(project_path):
+        for file in files:
+            file_path = os.path.join(root, file)
+            if file == "setup.cfg":
+                with open(file_path, 'r', encoding='utf-8') as f:
+                    for line in f:
+                        if "requires-python" in line:
+                            match = re.search(r"requires-python\s*=\s*[\"']?([^\"'\n]+)[\"']?", line)
+                            if match:
+                                python_version = match.group(1).strip()
+                                return python_version
+            elif file == "pyproject.toml":
+                with open(file_path, 'r', encoding='utf-8') as f:
+                    content = f.read()
+                    match = re.search(r"requires-python\s*=\s*[\"']?([^\"'\n]+)[\"']?", content)
+                    if match:
+                        python_version = match.group(1).strip()
+                        return python_version
+    return python_version
+
+
 def is_builtin_module(module_name):
     return module_name in sys.builtin_module_names or importlib.util.find_spec(module_name) is None
 
@@ -201,19 +228,44 @@ def extract_project_dependencies(project_path: str) -> str:
     }
 
     all_dependencies = []
+    python_version = None  # <== Track globally
 
     for filename, extractor in dependency_files.items():
         file_paths = find_all_files(project_path, filename)
         for file_path in file_paths:
             try:
-                all_dependencies.extend(extractor(file_path))
+                deps = extractor(file_path)
+
+                # 🧠 Look for python version in the extracted deps
+                for dep in deps:
+                    if dep[1].lower() == "python" and dep[2] != "latest":
+                        python_version = dep[2]
+                        break  # stop at first found
+
+                all_dependencies.extend(deps)
+
             except Exception as e:
                 print(f"Error extracting from {file_path}: {e}")
 
-    all_dependencies.extend(extract_python_file_dependencies(project_path, "latest"))
+    # 👇 Use detected python version if available in source code scanning
+    all_dependencies.extend(extract_python_file_dependencies(project_path, python_version or "latest"))
+
+    # 🔄 Replace unknown "latest" version for python package with detected one
+    updated_deps = []
+    for source, package, version in all_dependencies:
+        if package.lower() == "python" and version == "latest" and python_version:
+            updated_deps.append((source, package, python_version))
+        else:
+            updated_deps.append((source, package, version))
 
     csv_file = os.path.join(project_path, "all_dependencies_with_paths.csv")
-    df = pd.DataFrame(all_dependencies, columns=["Source Path", "Package", "Version"])
+    df = pd.DataFrame(updated_deps, columns=["Source Path", "Package", "Version"])
     df.to_csv(csv_file, index=False)
+
+    # 📣 Print the final detected Python version
+    if python_version:
+        print(f"Detected Python version: {python_version}")
+    else:
+        print("Python version not found in any file.")
 
     return f"Dependencies extracted and saved to {csv_file}"

@@ -164,7 +164,7 @@ def generate_pdf_report(results, project_path, output_file="ast_report.pdf"):
             symbol = safe_text(item['symbol'])
             alias = safe_text(item['alias'])
             package = symbol.split('.')[0]
-            version = dependency_versions.get(package, "unknown")
+            version = dependency_versions.get(package, "latest")
             pdf.cell(0, 7, f"{count}. {symbol} (version: {version})", ln=True)
 
             pdf.set_font("Arial", '', 10)
